@@ -34,11 +34,12 @@ internal class VectorTile(val layers: Array<List<TileFeature>>) {
         private const val MAX_ITEMS = 500_000
         private const val MAX_POINTS = 1_000_000
 
-        fun decode(bytes: ByteArray, style: List<StyleLayer>): VectorTile {
+        // z: the tile's zoom. Layers that are not drawn there stay empty.
+        fun decode(bytes: ByteArray, style: List<StyleLayer>, z: Int): VectorTile {
             val out = Array(style.size) { ArrayList<TileFeature>() }
             val tile = Pbf(bytes, 0, bytes.size)
             val budget = Budget(MAX_ITEMS, MAX_POINTS)
-            while (tile.next()) if (tile.field == 3) decodeLayer(tile.message(), style, out, budget) else tile.skip()
+            while (tile.next()) if (tile.field == 3) decodeLayer(tile.message(), style, z, out, budget) else tile.skip()
             return VectorTile(Array(style.size) { out[it] })
         }
 
@@ -50,14 +51,14 @@ internal class VectorTile(val layers: Array<List<TileFeature>>) {
             }
         }
 
-        private fun decodeLayer(layer: Pbf, style: List<StyleLayer>, out: Array<ArrayList<TileFeature>>, budget: Budget) {
+        private fun decodeLayer(layer: Pbf, style: List<StyleLayer>, z: Int, out: Array<ArrayList<TileFeature>>, budget: Budget) {
             // Looked up first, so that nothing is kept for layers that are not drawn.
             val name = layer.copy().let { p ->
                 var found = ""
                 while (p.next()) if (p.field == 1) found = p.string() else p.skip()
                 found
             }
-            val users = style.indices.filter { style[it].sourceLayer == name }
+            val users = style.indices.filter { style[it].sourceLayer == name && style[it].drawnFrom(z) }
             if (users.isEmpty()) return
             var extent = EXTENT
             val names = ArrayList<String>()

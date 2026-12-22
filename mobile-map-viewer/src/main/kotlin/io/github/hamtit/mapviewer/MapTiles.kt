@@ -106,7 +106,7 @@ internal object MapTiles {
 
     // Blocks; throws when the tile cannot be had right now, FileNotFoundException if it is gone.
     fun load(source: MapSource, url: String, key: TileKey, style: List<StyleLayer>): MapTile {
-        val vector = VectorTile.decode(fetch(address(url, key), MAX_TILE), style)
+        val vector = VectorTile.decode(fetch(address(url, key), MAX_TILE), style, key.z)
         val relief = if (key.z > MAX_RELIEF_ZOOM || source.relief == null) null else try {
             image(fetch(address(source.relief, key), MAX_TILE))
         } catch (_: IOException) { null }

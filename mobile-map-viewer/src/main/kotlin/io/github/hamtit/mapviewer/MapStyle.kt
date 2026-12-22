@@ -96,6 +96,8 @@ internal class StyleLayer(json: JSONObject) {
     }
 
     fun visible(zoom: Double) = zoom >= minZoom && zoom < maxZoom
+    // Whether it is ever drawn from tiles of zoom z, which serve z up to z + 1 (see tileZoom), the finest all beyond.
+    fun drawnFrom(z: Int) = z < maxZoom && (z >= MapTiles.MAX_ZOOM || z + 1 > minZoom)
     fun matches(scope: StyleScope) = filter == null || filter.invoke(scope) == true
     fun has(key: String) = key in values
     fun number(key: String, scope: StyleScope, default: Double) = values[key]?.invoke(scope) as? Double ?: default
