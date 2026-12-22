@@ -165,6 +165,8 @@ internal class LabelPlacer(private val assets: MapStyle, private val density: Fl
                 val scope = StyleScope(zoom, f.type, f.props)
                 val icon = assets.icon(layer.text("icon-image", scope))
                 var text = layer.text("text-field", scope).trim()
+                // No real name comes near; measuring a broken one could use up the memory.
+                if (text.length > MAX_TEXT) text = ""
                 if (text.isEmpty() && icon == null) continue
                 if (layer.text("text-transform", scope) == "uppercase") text = text.uppercase(Locale.ROOT)
                 if (along) {
@@ -431,6 +433,7 @@ internal class LabelPlacer(private val assets: MapStyle, private val density: Fl
     private companion object {
         const val LINE_HEIGHT = 1.2f
         const val MAX_TURN = 60f
+        const val MAX_TEXT = 500
         const val CELL = 128f
         const val EDGE = 0.1
         // Turned along with vertical text.

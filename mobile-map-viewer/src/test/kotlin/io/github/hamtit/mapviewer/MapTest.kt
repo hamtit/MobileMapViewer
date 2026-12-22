@@ -106,6 +106,12 @@ class MapTest {
         assertEquals("新今宮", station.text("text-field", StyleScope(16.0, 1, mapOf("name:ja" to "新今宮", "name" to "Shin-Imamiya"))))
     }
 
+    @Test fun stylesWithSeveralBuildingLayersAreRefused() {
+        val layer = """{"id":"b","type":"fill-extrusion","source-layer":"building"}"""
+        assertEquals(1, parseStyle("""{"layers":[$layer]}""").size)
+        assertThrows(IllegalArgumentException::class.java) { parseStyle("""{"layers":[$layer,$layer]}""") }
+    }
+
     @Test fun namesComeInTheChosenLanguage() {
         val json = File("src/main/assets/mobile-map-viewer/style.json").readText()
         val station = parseStyle(MapStyle.localized(json, "en")).first { it.id == "poi_transit" }

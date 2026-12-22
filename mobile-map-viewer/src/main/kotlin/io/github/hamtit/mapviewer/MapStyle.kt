@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
  *
  * Only the parts of the style language that the bundled style needs are supported; anything else throws
  * [IllegalArgumentException] here. The layers must be written for the OpenMapTiles schema. Text is drawn with
- * the device's own fonts.
+ * the device's own fonts, and there can be one `fill-extrusion` layer at most.
  *
  * @param json the style as JSON, of which only `layers` is read
  * @param sprite the sheet that holds all icons, at two pixels per dp
@@ -29,6 +29,8 @@ public class MapStyle(json: String, internal val sprite: Bitmap, private val ico
     public companion object {
         // The sprite sheet holds two pixels per dp.
         internal const val SPRITE_SCALE = 2f
+        // Below everything, for styles whose own background does not cover it. The bundled style's.
+        internal val BACKGROUND = 0xFFF8F4F0.toInt()
         private const val FOLDER = "mobile-map-viewer"
         private var last: Pair<String, MapStyle>? = null
 
@@ -51,9 +53,12 @@ public class MapStyle(json: String, internal val sprite: Bitmap, private val ico
             return style
         }
 
+        internal fun check(language: String) =
+            require(language.isNotEmpty() && language.all { it.isLetterOrDigit() || it in "-_" }) { "bad language $language" }
+
         // The bundled style asks for Japanese names.
         internal fun localized(json: String, language: String): String {
-            require(language.isNotEmpty() && language.all { it.isLetterOrDigit() || it in "-_" }) { "bad language $language" }
+            check(language)
             return json.replace("\"name:ja\"", "\"name:$language\"")
         }
     }
@@ -103,7 +108,10 @@ internal class StyleLayer(json: JSONObject) {
 
 internal fun parseStyle(text: String): List<StyleLayer> {
     val layers = JSONObject(text).getJSONArray("layers")
-    return List(layers.length()) { StyleLayer(layers.getJSONObject(it)) }
+    return List(layers.length()) { StyleLayer(layers.getJSONObject(it)) }.also { all ->
+        // Tiles hold the buildings of one layer.
+        require(all.count { it.type == "fill-extrusion" } <= 1) { "more than one fill-extrusion layer" }
+    }
 }
 
 private fun styleText(v: Any) = if (v is Double && v % 1.0 == 0.0) v.toLong().toString() else v.toString()

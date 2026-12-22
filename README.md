@@ -27,7 +27,7 @@ class MapActivity : Activity() {
         map.moveTo(LatLon(35.6812, 139.7671), zoom = 15.0)
         map.circles = listOf(MapCircle(radius = 300.0, strokeColor = Color.BLUE, center = LatLon(35.6812, 139.7671)))
         map.onTap = { place -> println("${place.lat}, ${place.lon}") }
-        map.load(language = "ja") { loaded -> if (!loaded) println("地図を読み込めませんでした") }
+        map.load(language = "ja") { loaded -> if (!loaded) println("タイルの配信アドレスを取得できませんでした") }
         setContentView(map)
     }
 
@@ -47,7 +47,7 @@ Compose では `AndroidView({ map }, Modifier.fillMaxSize())` で置けます。
 
 | API | 内容 |
 |---|---|
-| `load(source, language)` / `load(style, source)` | 地図の読み込みを始める。言語の既定は端末の言語。失敗後の再試行や、表示中の切り替えにも使える |
+| `load(source, language)` / `load(style, source)` | 地図の読み込みを始める。言語の既定は端末の言語。失敗後の再試行や、表示中の切り替えにも使える。結果はタイルを要求できる状態になったかどうかで、地図が画面に出たことは `onShown` で分かる |
 | `moveTo` / `animateTo` | 場所と拡大率を変える (すぐに / 滑らかに) |
 | `turn` / `animateTurn` | 向きと傾きを変える (すぐに / 滑らかに) |
 | `center`・`zoom`・`bearing`・`pitch`・`bounds` | 今の視点と、見えている範囲 |
@@ -91,7 +91,7 @@ dependencyResolutionManagement {
 dependencies { implementation("io.github.hamtit:mobile-map-viewer:<バージョン>@aar") }
 ```
 
-`INTERNET` 権限はライブラリのマニフェストから自動で加わります。
+`INTERNET` 権限と、OpenGL ES 3.0 が必要という宣言は、ライブラリのマニフェストから自動で加わります。
 
 ## 通信とプライバシー
 

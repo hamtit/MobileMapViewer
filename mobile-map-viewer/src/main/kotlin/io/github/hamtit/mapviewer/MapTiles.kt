@@ -66,6 +66,8 @@ internal object MapTiles {
     private const val MAX_TILE = 8 * 1024 * 1024
     private const val DAY = 24 * 60 * 60 * 1000L
     private const val TEN_MINUTES = 10 * 60 * 1000L
+    // For the whole of one download, so that a server that only trickles does not hold up the others.
+    private const val DEADLINE = 60_000L
     private const val MAX_RELIEF_SIDE = 1024
     // Relief is drawn below zoom 7 only.
     private const val MAX_RELIEF_ZOOM = 6
@@ -151,11 +153,13 @@ internal object MapTiles {
     private fun read(from: InputStream, limit: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
+        val end = SystemClock.elapsedRealtime() + DEADLINE
         while (true) {
             val n = from.read(buffer)
             if (n < 0) return out.toByteArray()
             if (out.size() + n > limit) throw IOException("too large")
             out.write(buffer, 0, n)
+            if (SystemClock.elapsedRealtime() > end) throw IOException("too slow")
         }
     }
 

@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.Log
 import android.util.LruCache
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -191,8 +192,10 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
      * to try once more or to change what is shown.
      *
      * @param language of the names, where the map data has it
-     * @param done whether it worked; false when offline with nothing cached. Not called once [destroy] or
-     *   another load has been called.
+     * @param done whether tiles can now be asked for; false when their address could not be found out. The map is
+     *   not on screen yet then (see [onShown]), and offline it stays blank where nothing is cached. Tiles that fail
+     *   are tried again by themselves. Not called once [destroy] or another load has been called.
+     * @throws IllegalArgumentException if [language] is not the name of one
      */
     @JvmOverloads
     public fun load(
@@ -200,6 +203,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         language: String = Locale.getDefault().language.ifEmpty { "en" },
         done: (Boolean) -> Unit = {},
     ) {
+        MapStyle.check(language)
         val app = context.applicationContext
         load(source, done) { MapStyle.bundled(app, language) }
     }
@@ -214,16 +218,26 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         val app = context.applicationContext
         run(loaders) {
             val url = MapTiles.tileUrl(app, source)
-            val assets = if (url == null) null else style()
+            val assets = if (url == null) null else try {
+                style()
+            } catch (e: Exception) {
+                Log.e("MobileMapViewer", "map style", e)
+                null
+            }
             handler.post {
                 if (destroyed || id != loads) return@post
-                if (url != null && assets != null) start(Origin(source, url), assets)
-                done(url != null)
+                val ready = url != null && assets != null
+                if (ready) start(Origin(source, url), assets)
+                done(ready)
             }
         }
     }
 
+    // Counts the maps started, so that results meant for an earlier one can be told apart.
+    private var epoch = 0
+
     private fun start(from: Origin, assets: MapStyle) {
+        epoch++
         if (this.assets != null) {
             // Tiles are sorted by the style's layers, so none can be used with another. What is still
             // being loaded or painted for the old style is dropped when it arrives.
@@ -700,6 +714,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         val now = SystemClock.uptimeMillis()
         if (now < (retryAt[key] ?: 0)) return null
         loading += key
+        val started = epoch
         run(loaders) {
             // Asked for again by plan() if the view comes back to it.
             val wanted = key in needed
@@ -711,7 +726,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
                 null
             } catch (_: Exception) { null }
             handler.post {
-                if (destroyed || assets !== this.assets || from.source !== origin?.source) return@post
+                if (destroyed || started != epoch) return@post
                 loading -= key
                 if (!wanted) {
                     if (key in needed) plan()
@@ -765,13 +780,14 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         // Tiles around the view join in if they happen to be there.
         val all = tilesSeen(c, z, max(width, height) / 2.0).mapNotNull { tiles.get(it) }
         placing = true
+        val started = epoch
         labelTime = now
         run(placer) {
             val chosen = LabelPlacer(assets, density).place(c, all)
             handler.post {
                 placing = false
                 if (destroyed) return@post
-                if (assets !== this.assets) {
+                if (started != epoch) {
                     plan()
                     return@post
                 }

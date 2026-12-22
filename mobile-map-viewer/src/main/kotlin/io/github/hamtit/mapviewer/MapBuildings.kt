@@ -116,7 +116,7 @@ internal class BuildingMesh(@Volatile var data: Data?, val cells: List<Cell>) {
             if (work.left <= 0 || vertexCount > MAX_VERTICES) return false
             for (i in roof.indices step 3) triangle(start + roof[i], start + roof[i + 1], start + roof[i + 2])
             for ((from, to) in b.rings) walls(b.points, from, to, b.base, b.height)
-            return true
+            return vertexCount <= MAX_VERTICES
         }
 
         private fun walls(p: IntArray, from: Int, to: Int, base: Float, height: Float) {

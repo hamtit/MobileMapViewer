@@ -98,7 +98,7 @@ internal class MapRenderer(
         val f = frame
         // The style's own background, shown where nothing is painted yet.
         val back = f?.assets?.layers?.firstOrNull { it.type == "background" }
-            ?.color("background-color", StyleScope(f.camera.zoom), BACKGROUND) ?: BACKGROUND
+            ?.color("background-color", StyleScope(f.camera.zoom), MapStyle.BACKGROUND) ?: MapStyle.BACKGROUND
         glClearColor(Color.red(back) / 255f, Color.green(back) / 255f, Color.blue(back) / 255f, 1f)
         // Clearing obeys the masks the buildings leave behind.
         glDepthMask(true)
@@ -353,10 +353,11 @@ internal class MapRenderer(
         val picture = glGetUniformLocation(letters, "picture")
         // Icons first, then for each sheet the halos, and the letters over all of them.
         glUniform1f(picture, 1f)
-        for (l in labels) add(f.camera, matrix, l, l.label.icons, Color.WHITE)
-        if (floats > 0) {
+        if (labels.any { it.label.icons.isNotEmpty() }) {
+            // Bound first: a full batch is drawn at once.
             if (sprite == 0) sprite = texture(f.assets.sprite, false)
             glBindTexture(GL_TEXTURE_2D, sprite)
+            for (l in labels) add(f.camera, matrix, l, l.label.icons, Color.WHITE)
             flush()
         }
         glUniform1f(picture, 0f)
@@ -458,8 +459,6 @@ internal class MapRenderer(
         // Numbers per label vertex: x, y, w, picture x, y, and premultiplied color.
         const val VERTEX = 9
         const val CIRCLE = 128
-        // Of the bundled style.
-        val BACKGROUND = 0xFFF8F4F0.toInt()
         // Milliseconds for a label to appear, as in MapLibre.
         const val FADE = 300f
         // Distance 1.15, 210 degrees clockwise from the top of the screen, 30 degrees from overhead.

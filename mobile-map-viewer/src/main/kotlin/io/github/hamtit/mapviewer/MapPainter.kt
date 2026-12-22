@@ -23,6 +23,7 @@ internal class MapPainter(private val assets: MapStyle, private val density: Flo
         val world = worldSize(zoom, density)
         val paint = Paint()
         val path = Path()
+        canvas.drawColor(MapStyle.BACKGROUND)
         assets.layers.forEachIndexed { index, layer ->
             if (!layer.visible(zoom) || layer.type == "symbol") return@forEachIndexed
             if (layer.type == "background") {
@@ -80,6 +81,7 @@ internal class MapPainter(private val assets: MapStyle, private val density: Flo
         } else paint.color = fade(layer.color("fill-color", scope, Color.BLACK), opacity)
         canvas.drawPath(path, paint)
         if (layer.has("fill-outline-color")) {
+            paint.shader = null
             paint.style = Paint.Style.STROKE
             // A hairline: one pixel, and far cheaper than a stroke of that width.
             paint.strokeWidth = 0f
