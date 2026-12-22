@@ -146,7 +146,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
     private var labels: LabelSet? = null
     // What the labels were chosen for.
     private var labelCamera: MapCamera? = null
-    private var labelTiles = emptySet<TileKey>()
+    private var labelTiles = emptySet<Pair<TileKey, String>>()
     private var labelTime = 0L
     private var placing = false
 
@@ -638,8 +638,9 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         val z = tileZoom(sheet.zoom)
         val keys = tilesSeen(c, z, 2.0 * PIECE).toHashSet()
         val inView = cover(c, sheet, 0.0)
+        val ring = cover(c, sheet, PIECE.toDouble())
         // A large piece can reach farther than that.
-        for (key in inView) keys += tilesOf(sheet, key)
+        for (key in inView + ring) keys += tilesOf(sheet, key)
         needed = keys
         val seen = tilesSeen(c, z, 0.0)
         // On the way elsewhere, what is passed still has to stand.
@@ -654,7 +655,6 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         val covered = inView.count { want(from, assets, sheet, it) } == inView.size
         // Also where the ground is still there from before: buildings and names need the tile itself.
         for (key in seen) tile(from, assets, key)
-        val ring = cover(c, sheet, PIECE.toDouble())
         if (covered) {
             if (to == null) while (sheets.first() !== sheet) sheets.removeAt(0)
             // With the view done, one more ring makes the next pan seamless.
@@ -765,7 +765,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
                     // Buildings that no longer fit are left out, not the ground.
                     val held = tiles.snapshot().values.sumOf { it.buildings?.bytes?.toLong() ?: 0L }
                     val fits = held + (tile.buildings?.bytes ?: 0) <= MAX_BUILDINGS
-                    tiles.put(key, if (fits) tile else MapTile(key, tile.vector, tile.relief, null))
+                    tiles.put(key, if (fits) tile else MapTile(key, tile.build, tile.vector, tile.relief, null))
                     retryAt -= key
                     if (tile.buildings != null) show()
                 } else {
@@ -795,7 +795,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
             if (tile != null) here += tile else if (key !in retryAt) missing = true
         }
         // The old labels stand until all that is in view has loaded.
-        if (missing || here.isEmpty() || (!moved && !changed && here.all { it.key in labelTiles })) return
+        if (missing || here.isEmpty() || (!moved && !changed && here.all { it.id in labelTiles })) return
         val now = SystemClock.uptimeMillis()
         if (now < labelTime + LABEL_PAUSE) {
             handler.removeCallbacks(labelLater)
@@ -818,7 +818,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
                 }
                 labels = chosen
                 labelCamera = c
-                labelTiles = all.mapTo(HashSet()) { it.key }
+                labelTiles = all.mapTo(HashSet()) { it.id }
                 plan()
                 show()
             }
