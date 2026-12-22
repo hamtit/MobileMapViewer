@@ -14,6 +14,8 @@ Android アプリに地図を表示するライブラリです。他の地図エ
 
 `MapView` は普通の `View` です。画面の表示・非表示に合わせて `onResume()`・`onPause()` を、使い終わったら `destroy()` を呼んでください。操作とコールバックはすべてメインスレッドです。
 
+`onPause()` の間は、見えていた範囲の地面と地名だけを残してメモリを空けます。タイルは `onResume()` で読み直すので、`installCache` を使わない場合は再び通信します。
+
 ```kotlin
 import io.github.hamtit.mapviewer.*
 

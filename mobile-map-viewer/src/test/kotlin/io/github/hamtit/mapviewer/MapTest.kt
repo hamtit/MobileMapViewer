@@ -36,7 +36,7 @@ class MapTest {
         {"id":"other","type":"line","source-layer":"water"}]}""")
 
     @Test fun tileFeaturesGoToTheLayersThatDrawThem() {
-        val tile = VectorTile.decode(roadTile(), style)
+        val tile = VectorTile.decode(roadTile(), style, 14)
         assertEquals(listOf(1, 2, 0), tile.layers.map { it.size })
         val f = tile.layers[0].single()
         assertArrayEquals(intArrayOf(2, 2, 5, 1), f.points)
@@ -46,18 +46,31 @@ class MapTest {
     }
 
     @Test fun otherExtentsAreNormalized() =
-        assertArrayEquals(intArrayOf(16, 16, 40, 8), VectorTile.decode(roadTile(512), style).layers[0].single().points)
+        assertArrayEquals(intArrayOf(16, 16, 40, 8), VectorTile.decode(roadTile(512), style, 14).layers[0].single().points)
+
+    @Test fun layersNotDrawnFromTheTilesZoomStayEmpty() {
+        val zoomed = parseStyle("""{"layers":[
+            {"id":"below","type":"line","source-layer":"transportation","maxzoom":14},
+            {"id":"from","type":"line","source-layer":"transportation","minzoom":14},
+            {"id":"fine","type":"line","source-layer":"transportation","minzoom":17},
+            {"id":"part","type":"line","source-layer":"transportation","minzoom":13.5,"maxzoom":14.5}]}""")
+        fun sizes(z: Int) = VectorTile.decode(roadTile(), zoomed, z).layers.map { it.size }
+        assertEquals(listOf(2, 0, 0, 0), sizes(12))
+        assertEquals(listOf(2, 0, 0, 2), sizes(13))
+        // The finest tiles serve all zooms beyond.
+        assertEquals(listOf(0, 2, 2, 2), sizes(14))
+    }
 
     @Test fun emptyTileIsBlankAndTruncatedTileFails() {
-        assertTrue(VectorTile.decode(ByteArray(0), style).layers.all { it.isEmpty() })
-        assertThrows(IndexOutOfBoundsException::class.java) { VectorTile.decode(roadTile().copyOf(60), style) }
+        assertTrue(VectorTile.decode(ByteArray(0), style, 14).layers.all { it.isEmpty() })
+        assertThrows(IndexOutOfBoundsException::class.java) { VectorTile.decode(roadTile().copyOf(60), style, 14) }
     }
 
     @Test fun shapesFarOutsideTheTileAreRefused() {
         // Move to (65536, 0).
         val far = Out().number(3, 2).packed(4, 9, 131072, 0).done()
         val layer = Out().data(1, "transportation".toByteArray()).data(2, far).done()
-        assertThrows(IllegalArgumentException::class.java) { VectorTile.decode(Out().data(3, layer).done(), style) }
+        assertThrows(IllegalArgumentException::class.java) { VectorTile.decode(Out().data(3, layer).done(), style, 14) }
     }
 
     @Test fun tilesWithTooManyPointsAreRefused() {
@@ -65,7 +78,7 @@ class MapTest {
         val count = 1_000_001
         val path = Out().varint(9).varint(0).varint(0).varint(count shl 3 or 2).also { o -> repeat(count) { o.varint(0).varint(0) } }.done()
         val layer = Out().data(1, "transportation".toByteArray()).data(2, Out().number(3, 2).data(4, path).done()).done()
-        val e = assertThrows(IllegalArgumentException::class.java) { VectorTile.decode(Out().data(3, layer).done(), style) }
+        val e = assertThrows(IllegalArgumentException::class.java) { VectorTile.decode(Out().data(3, layer).done(), style, 14) }
         assertEquals("too many points in one tile", e.message)
     }
 
@@ -75,8 +88,8 @@ class MapTest {
             repeat(500_001) { layer.data(2, ByteArray(0)) }
             return Out().data(3, layer.done()).done()
         }
-        assertThrows(IllegalArgumentException::class.java) { VectorTile.decode(tile("water"), style) }
-        assertTrue(VectorTile.decode(tile("unused"), style).layers.all { it.isEmpty() })
+        assertThrows(IllegalArgumentException::class.java) { VectorTile.decode(tile("water"), style, 14) }
+        assertTrue(VectorTile.decode(tile("unused"), style, 14).layers.all { it.isEmpty() })
     }
 
     @Test fun expressionsFollowTheStyleSpec() {

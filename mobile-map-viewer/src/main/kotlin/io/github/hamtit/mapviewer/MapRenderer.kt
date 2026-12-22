@@ -2,6 +2,7 @@ package io.github.hamtit.mapviewer
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.opengl.EGL14
 import android.opengl.GLES30.*
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
@@ -114,6 +115,12 @@ internal class MapRenderer(
             shown = true
             onShown()
         }
+    }
+
+    // Frees what the newest frame no longer needs without drawing it. On the GL thread.
+    fun trim() {
+        // Without a context nothing can be freed; the next frame does it then.
+        if (EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) frame?.let(::forget)
     }
 
     private fun forget(f: MapFrame) {

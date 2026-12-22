@@ -53,7 +53,7 @@ public data class MapCircle(
  * A map that can be moved, zoomed, turned and tilted, drawn without a map library.
  *
  * Call [load] to have it show something, [onResume] and [onPause] as the screen comes and goes, and [destroy]
- * when it is done with. The app has to show the [MapSource.attribution] itself. Use it on the main thread only,
+ * when it is done with. While paused it keeps only the picture in view and reads the tiles again on return. The app has to show the [MapSource.attribution] itself. Use it on the main thread only,
  * which is also where the callbacks arrive.
  */
 // Background threads paint the ground as square bitmaps for one exact zoom; a frame only sets those in
@@ -136,7 +136,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
     private class Origin(val source: MapSource, val url: String)
     private var origin: Origin? = null
     private var assets: MapStyle? = null
-    private val tiles = LruCache<TileKey, MapTile>(MIN_TILES)
+    private val tiles = LruCache<TileKey, MapTile>(SPARE_TILES)
     // The tiles that the view and the ring around it use now. Loads still queued for others are dropped.
     @Volatile private var needed = emptySet<TileKey>()
     private val loading = ConcurrentHashMap.newKeySet<TileKey>()
@@ -146,7 +146,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
     private var labels: LabelSet? = null
     // What the labels were chosen for.
     private var labelCamera: MapCamera? = null
-    private var labelTiles = emptyList<MapTile>()
+    private var labelTiles = emptySet<Pair<TileKey, String>>()
     private var labelTime = 0L
     private var placing = false
 
@@ -162,6 +162,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
     private val painters = pool((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 3))
     private val placer = pool(1)
     private var destroyed = false
+    private var paused = false
 
     private val renderer = MapRenderer(
         density, ::requestRender,
@@ -247,7 +248,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
             retryAt.clear()
             labels = null
             labelCamera = null
-            labelTiles = emptyList()
+            labelTiles = emptySet()
         }
         origin = from
         this.assets = assets
@@ -608,10 +609,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
             if (c.nearest(x0, y0, x0 + 2 * size, y0 + 2 * size) < FAR) out += PieceKey(0, i, j)
             else PieceKey(1, i / 2, j / 2).let { if (far.add(it)) out += it }
         }
-        return out.sortedBy { k ->
-            val s = size * (1 shl k.level)
-            hypot((k.i + 0.5) * s - c.centerX, (k.j + 0.5) * s - c.centerY)
-        }
+        return out.sortedBy { distance(c, sheet, it) }
     }
 
     private fun tilesSeen(c: MapCamera, z: Int, margin: Double): List<TileKey> {
@@ -624,7 +622,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
     private fun plan() {
         val from = origin ?: return
         val assets = assets ?: return
-        if (destroyed || width == 0 || height == 0) return
+        if (destroyed || paused || width == 0 || height == 0) return
         val to = aim
         val c = to?.let { look(it[0], it[1], it[2]) } ?: camera
         val cz = c.zoom
@@ -640,25 +638,48 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         val z = tileZoom(sheet.zoom)
         val keys = tilesSeen(c, z, 2.0 * PIECE).toHashSet()
         val inView = cover(c, sheet, 0.0)
+        val ring = cover(c, sheet, PIECE.toDouble())
         // A large piece can reach farther than that.
-        for (key in inView) keys += tilesOf(sheet, key)
+        for (key in inView + ring) keys += tilesOf(sheet, key)
         needed = keys
-        // Large screens need more tiles at once than the cache holds by default.
-        val room = max(MIN_TILES, keys.size)
+        val seen = tilesSeen(c, z, 0.0)
+        // On the way elsewhere, what is passed still has to stand.
+        val passed = if (to == null) emptyList() else tilesSeen(camera, tileZoom(camera.zoom), 0.0)
+        // Used last, so that these are not what makes room for others.
+        for (key in keys) tiles.get(key)
+        for (key in passed) tiles.get(key)
+        // A tile can take 15 MB with its buildings, so few are kept beyond those.
+        val room = keys.size + passed.count { it !in keys } + SPARE_TILES
         if (tiles.maxSize() != room) tiles.resize(room)
         // All are asked for, whatever is missing.
         val covered = inView.count { want(from, assets, sheet, it) } == inView.size
+        // Also where the ground is still there from before: buildings and names need the tile itself.
+        for (key in seen) tile(from, assets, key)
         if (covered) {
             if (to == null) while (sheets.first() !== sheet) sheets.removeAt(0)
             // With the view done, one more ring makes the next pan seamless.
-            cover(c, sheet, PIECE.toDouble()).forEach { want(from, assets, sheet, it) }
+            ring.forEach { want(from, assets, sheet, it) }
         }
-        // Forget what is well out of view.
-        if (sheet.pieces.size > max(KEEP, 3 * inView.size)) sheet.pieces.keys.retainAll { k ->
-            val s = PIECE * (c.world / sheet.world) * (1 shl k.level)
-            c.sees(k.i * s - c.centerX, k.j * s - c.centerY, (k.i + 1) * s - c.centerX, (k.j + 1) * s - c.centerY, 1.5 * PIECE)
+        if (to != null) return
+        val extra = sheet.pieces.size - ring.size - SPARE_PIECES
+        if (extra > 0) {
+            val used = ring.toHashSet()
+            // Of the rest, those in view fill in until the view is covered. The farthest go first.
+            sheet.pieces.keys.filter { it !in used && (covered || !sees(c, sheet, it)) }
+                .sortedByDescending { distance(c, sheet, it) }.take(extra).forEach { sheet.pieces -= it }
         }
-        if (to == null) placeLabels(assets)
+        placeLabels(assets)
+    }
+
+    private fun sees(c: MapCamera, sheet: Sheet, k: PieceKey): Boolean {
+        val s = PIECE * (c.world / sheet.world) * (1 shl k.level)
+        return c.sees(k.i * s - c.centerX, k.j * s - c.centerY, (k.i + 1) * s - c.centerX, (k.j + 1) * s - c.centerY)
+    }
+
+    // From the center of the view to the middle of the piece.
+    private fun distance(c: MapCamera, sheet: Sheet, k: PieceKey): Double {
+        val s = PIECE * (c.world / sheet.world) * (1 shl k.level)
+        return hypot((k.i + 0.5) * s - c.centerX, (k.j + 0.5) * s - c.centerY)
     }
 
     // The tiles a piece is painted from.
@@ -688,7 +709,9 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
             val bitmap = if (sheet !== newest) null else paint(assets, sheet, key, used)
             handler.post {
                 sheet.pending -= key
-                if (destroyed || bitmap == null || sheet !in sheets) return@post
+                if (destroyed || paused || sheet !in sheets) return@post
+                // Skipped by a pause that is over already, it may be needed again.
+                if (bitmap == null) return@post plan()
                 sheet.pieces[key] = Piece(bitmap)
                 plan()
                 show()
@@ -728,6 +751,8 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
             handler.post {
                 if (destroyed || started != epoch) return@post
                 loading -= key
+                // Read again on return.
+                if (paused) return@post
                 if (!wanted) {
                     if (key in needed) plan()
                     return@post
@@ -740,7 +765,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
                     // Buildings that no longer fit are left out, not the ground.
                     val held = tiles.snapshot().values.sumOf { it.buildings?.bytes?.toLong() ?: 0L }
                     val fits = held + (tile.buildings?.bytes ?: 0) <= MAX_BUILDINGS
-                    tiles.put(key, if (fits) tile else MapTile(key, tile.vector, tile.relief, null))
+                    tiles.put(key, if (fits) tile else MapTile(key, tile.build, tile.vector, tile.relief, null))
                     retryAt -= key
                     if (tile.buildings != null) show()
                 } else {
@@ -770,7 +795,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
             if (tile != null) here += tile else if (key !in retryAt) missing = true
         }
         // The old labels stand until all that is in view has loaded.
-        if (missing || here.isEmpty() || (!moved && !changed && labelTiles.containsAll(here))) return
+        if (missing || here.isEmpty() || (!moved && !changed && here.all { it.id in labelTiles })) return
         val now = SystemClock.uptimeMillis()
         if (now < labelTime + LABEL_PAUSE) {
             handler.removeCallbacks(labelLater)
@@ -793,7 +818,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
                 }
                 labels = chosen
                 labelCamera = c
-                labelTiles = all
+                labelTiles = all.mapTo(HashSet()) { it.id }
                 plan()
                 show()
             }
@@ -844,6 +869,34 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         return if (c.sees(x - r, y - r, x + r, y + r, circle.strokeWidth.toDouble() * density)) FrameCircle(circle, x, y, r) else null
     }
 
+    /**
+     * Call when the screen goes out of sight. Frees the tiles and the ground around the view, but keeps the
+     * picture in view for the return.
+     */
+    override fun onPause() {
+        if (!paused && !destroyed) {
+            paused = true
+            // Loads and paintings still queued are skipped.
+            needed = emptySet()
+            newest = null
+            tiles.evictAll()
+            for (sheet in sheets) sheet.pieces.keys.retainAll { sees(camera, sheet, it) }
+            show()
+            // Runs before the pause takes the GL context away.
+            queueEvent(renderer::trim)
+        }
+        super.onPause()
+    }
+
+    /** Call when the screen comes into sight. Reads the tiles again, from the HTTP cache if there is one (see [installCache]). */
+    override fun onResume() {
+        super.onResume()
+        if (!paused) return
+        paused = false
+        plan()
+        show()
+    }
+
     /** Stops all work for good. The view cannot be used after. */
     public fun destroy() {
         destroyed = true
@@ -853,7 +906,9 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
         handler.removeCallbacksAndMessages(null)
         listOf(loaders, painters, placer).forEach { it.shutdownNow() }
         sheets.clear()
+        tiles.evictAll()
         labels = null
+        renderer.frame = null
     }
 
     public companion object {
@@ -872,9 +927,9 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
 
         // Pieces are squares this many pixels wide, 1 MB each.
         private const val PIECE = 512
-        // Pieces of one sheet kept before those out of view are dropped.
-        private const val KEEP = 60
-        private const val MIN_TILES = 24
+        // Kept beyond the view and the ring around it, so that small moves back and forth cost nothing.
+        private const val SPARE_PIECES = 8
+        private const val SPARE_TILES = 4
         private const val RETRY = 4000L
         // Bytes of buildings held at once.
         private const val MAX_BUILDINGS = 256L * 1024 * 1024

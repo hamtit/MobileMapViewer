@@ -18,7 +18,11 @@ import java.net.URL
 internal data class TileKey(val z: Int, val x: Int, val y: Int)
 
 // A decoded tile; relief is the shaded terrain under the coarsest zooms, and buildings are in the finest only.
-internal class MapTile(val key: TileKey, val vector: VectorTile, val relief: Bitmap?, val buildings: BuildingMesh?)
+// build: the address it was read from, which tells apart builds of the map data.
+internal class MapTile(val key: TileKey, val build: String, val vector: VectorTile, val relief: Bitmap?, val buildings: BuildingMesh?) {
+    // Stands for its contents without holding on to them.
+    val id get() = key to build
+}
 
 /**
  * Where the map data comes from: vector tiles in the OpenMapTiles schema with zooms up to 14, over HTTPS.
@@ -106,7 +110,7 @@ internal object MapTiles {
 
     // Blocks; throws when the tile cannot be had right now, FileNotFoundException if it is gone.
     fun load(source: MapSource, url: String, key: TileKey, style: List<StyleLayer>): MapTile {
-        val vector = VectorTile.decode(fetch(address(url, key), MAX_TILE), style)
+        val vector = VectorTile.decode(fetch(address(url, key), MAX_TILE), style, key.z)
         val relief = if (key.z > MAX_RELIEF_ZOOM || source.relief == null) null else try {
             image(fetch(address(source.relief, key), MAX_TILE))
         } catch (_: IOException) { null }
@@ -114,7 +118,7 @@ internal object MapTiles {
         val buildings = if (key.z < MAX_ZOOM || solid < 0) null else BuildingMesh.build(vector.layers[solid], style[solid])
         // Only the mesh is drawn.
         if (solid >= 0) vector.layers[solid] = emptyList()
-        return MapTile(key, vector, relief, buildings)
+        return MapTile(key, url, vector, relief, buildings)
     }
 
     // Null when it is not an image of a plausible size, which is checked before its pixels take memory.
