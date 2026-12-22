@@ -131,6 +131,7 @@ internal object MapTiles {
     private fun fetch(url: String, limit: Int, cached: Boolean = true): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         var complete = false
+        val end = SystemClock.elapsedRealtime() + DEADLINE
         try {
             c.connectTimeout = 8000
             c.readTimeout = 8000
@@ -141,7 +142,7 @@ internal object MapTiles {
                 404 -> throw FileNotFoundException(url)
                 else -> throw IOException("HTTP $code")
             }
-            val bytes = c.inputStream.use { read(it, limit) }
+            val bytes = c.inputStream.use { read(it, limit, end) }
             complete = true
             return bytes
         } finally {
@@ -150,10 +151,9 @@ internal object MapTiles {
     }
 
     // InputStream.readNBytes needs API 33.
-    private fun read(from: InputStream, limit: Int): ByteArray {
+    private fun read(from: InputStream, limit: Int, end: Long): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
-        val end = SystemClock.elapsedRealtime() + DEADLINE
         while (true) {
             val n = from.read(buffer)
             if (n < 0) return out.toByteArray()

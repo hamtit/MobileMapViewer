@@ -70,7 +70,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
     public var onRest: () -> Unit = {}
     /** The user changes the zoom. Not called at the limits, where nothing changes. */
     public var onZoom: () -> Unit = {}
-    /** The map itself has come on screen for the first time. */
+    /** The map itself has come on screen for the first time. Called once per view, not for every [load]. */
     public var onShown: () -> Unit = {}
     /** The user has tapped a place. */
     public var onTap: (LatLon) -> Unit = {}
@@ -193,7 +193,7 @@ public class MapView @JvmOverloads constructor(context: Context, attrs: Attribut
      *
      * @param language of the names, where the map data has it
      * @param done whether tiles can now be asked for; false when their address could not be found out. The map is
-     *   not on screen yet then (see [onShown]), and offline it stays blank where nothing is cached. Tiles that fail
+     *   not on screen yet then ([onShown] tells, but only for the first map of this view), and offline it stays blank where nothing is cached. Tiles that fail
      *   are tried again by themselves. Not called once [destroy] or another load has been called.
      * @throws IllegalArgumentException if [language] is not the name of one
      */

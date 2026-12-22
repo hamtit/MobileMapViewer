@@ -47,7 +47,7 @@ Compose では `AndroidView({ map }, Modifier.fillMaxSize())` で置けます。
 
 | API | 内容 |
 |---|---|
-| `load(source, language)` / `load(style, source)` | 地図の読み込みを始める。言語の既定は端末の言語。失敗後の再試行や、表示中の切り替えにも使える。結果はタイルを要求できる状態になったかどうかで、地図が画面に出たことは `onShown` で分かる |
+| `load(source, language)` / `load(style, source)` | 地図の読み込みを始める。言語の既定は端末の言語。失敗後の再試行や、表示中の切り替えにも使える。結果はタイルを要求できる状態になったかどうかで、地図が初めて画面に出たときは `onShown` が呼ばれる (`MapView` ごとに 1 回だけで、読み込み直しでは呼ばれない) |
 | `moveTo` / `animateTo` | 場所と拡大率を変える (すぐに / 滑らかに) |
 | `turn` / `animateTurn` | 向きと傾きを変える (すぐに / 滑らかに) |
 | `center`・`zoom`・`bearing`・`pitch`・`bounds` | 今の視点と、見えている範囲 |
