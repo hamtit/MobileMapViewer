@@ -1,0 +1,202 @@
+name: CI
+
+# PRs and pushes compile with warnings as errors, lint and build/test, then verify the aar.
+# The aar holds JVM bytecode only, so one CPU is enough; it is x86-64 because the Android build tools
+# for Linux exist for nothing else.
+# Merging a version bump (gradle.properties) to main creates v<version> and a GitHub release.
+# Pushing a matching tag is also supported. Nothing is published elsewhere; Gradle can use the release as an ivy repository.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  config:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.config.outputs.version }}
+      tag: ${{ steps.config.outputs.tag }}
+      release: ${{ steps.config.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: config
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(python3 - <<'PY'
+          import re
+
+          props = {}
+          with open("gradle.properties", encoding="utf-8") as f:
+              for line in f:
+                  line = line.strip()
+                  if line and not line.startswith("#") and "=" in line:
+                      key, value = line.split("=", 1)
+                      props[key.strip()] = value.strip()
+          version = props.get("version", "")
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?", version):
+              raise SystemExit(f"Invalid release version in gradle.properties: {version!r}")
+          print(version)
+          PY
+          )"
+          tag="v${version}"
+          release=false
+          if [[ "$REF_TYPE" == tag ]]; then
+            if [[ "$REF_NAME" != "$tag" ]]; then
+              echo "::error::tag $REF_NAME does not match gradle.properties (expected $tag)"
+              exit 1
+            fi
+            release=true
+          elif [[ "$EVENT" == push && "$REF_NAME" == main ]]; then
+            if gh api "repos/$GH_REPO/git/ref/tags/$tag" > /dev/null 2> tag-error.log; then
+              echo "$tag already exists; not releasing"
+            elif grep -q '(HTTP 404)' tag-error.log; then
+              release=true
+            else
+              cat tag-error.log >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Compile with warnings as errors, and Android lint
+        run: ./gradlew --no-daemon -Pwerror :mobile-map-viewer:compileDebugUnitTestKotlin :sample:compileReleaseKotlin :mobile-map-viewer:lintRelease
+
+  build:
+    needs: config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build library and sample
+        run: ./gradlew --no-daemon :mobile-map-viewer:assembleRelease :sample:assembleDebug
+      - name: Tests
+        run: ./gradlew --no-daemon :mobile-map-viewer:testDebugUnitTest
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: mobile-map-viewer/build/reports/tests
+
+  package:
+    needs: [config, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build and verify the aar
+        env:
+          VERSION: ${{ needs.config.outputs.version }}
+        run: |
+          ./gradlew --no-daemon :mobile-map-viewer:assembleRelease :mobile-map-viewer:sourceReleaseJar
+          mkdir -p dist work
+          cp mobile-map-viewer/build/outputs/aar/mobile-map-viewer-release.aar "dist/mobile-map-viewer-${VERSION}.aar"
+          cp mobile-map-viewer/build/intermediates/source_jar/release/release-sources.jar "dist/mobile-map-viewer-${VERSION}-sources.jar"
+          for file in dist/*; do
+            unzip -l "$file" | tee list.txt
+            grep -q 'META-INF/LICENSE$' list.txt
+            grep -q 'META-INF/LICENSE-maplibre$' list.txt
+          done
+          unzip -l "dist/mobile-map-viewer-${VERSION}-sources.jar" > list.txt
+          grep -q 'io/github/hamtit/mapviewer/MapView.kt' list.txt
+          unzip -q "dist/mobile-map-viewer-${VERSION}.aar" -d work
+          for name in LICENSE.md style.json sprite.json sprite.png; do test -s "work/assets/mobile-map-viewer/$name"; done
+          # Java 17 (class file 61)
+          javap -v -cp work/classes.jar io.github.hamtit.mapviewer.MapView > javap.txt
+          grep -q 'major version: 61' javap.txt
+          (cd dist && sha256sum *.aar *.jar > SHA256SUMS)
+      # The very file that is released, in an app shrunk by R8, taken from an ivy repository as users do.
+      - name: Build the sample with the packaged aar
+        env:
+          VERSION: ${{ needs.config.outputs.version }}
+        run: |
+          mkdir -p "ivy/v${VERSION}"
+          cp dist/*.aar "ivy/v${VERSION}/"
+          ./gradlew --no-daemon -PpackagedRepository="$PWD/ivy" :sample:assembleRelease
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist
+          if-no-files-found: error
+
+  release:
+    if: needs.config.outputs.release == 'true'
+    needs: [config, lint, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.config.outputs.tag }}
+          VERSION: ${{ needs.config.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          Vector map view for Android, drawn with Canvas and OpenGL ES 3 (no map library, no native code).
+
+          - \`mobile-map-viewer-${VERSION}.aar\`: the library (Android 8.0+, Java 17 bytecode, depends only on the Kotlin standard library).
+          - \`mobile-map-viewer-${VERSION}-sources.jar\`: sources.
+          - \`SHA256SUMS\`: SHA-256 checksums of both.
+
+          Gradle: \`implementation("io.github.hamtit:mobile-map-viewer:${VERSION}@aar")\` with this repository's releases as an ivy repository (see README).
+          EOF
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            target=(--verify-tag)
+          else
+            target=(--target "$GITHUB_SHA")
+          fi
+          gh release create "$TAG" "${target[@]}" \
+            --title "mobile-map-viewer ${VERSION}" --notes-file notes.md \
+            dist/*.aar dist/*.jar dist/SHA256SUMS
